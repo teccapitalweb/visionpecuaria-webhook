@@ -4,6 +4,7 @@ const Stripe = require('stripe');
 const { ipCliente, metadataMetaCheckout, reportarCompraMeta } = require('./meta-conversions');
 const { nuevaClaveEntrada } = require('./entrada-checkout');
 const { apartarRegalo, prepararRegaloCheckout, regaloParaPago, aplicarRegalo } = require('./regalos');
+const { registrarMetricasTecCapital } = require('./tec-capital-metrics');
 const { obtenerOfertaPromocional, precioVigenteCentavos, OFERTAS_PROMOCIONALES } = require('./promociones-cursos');
 const {
   guardarEventoPromo, registrarCheckoutActividad, registrarCompraPagada,
@@ -19,6 +20,7 @@ admin.initializeApp({
 });
 const db = admin.firestore();
 const auth = admin.auth();
+registrarMetricasTecCapital(app, db, process.env.TECCAPITAL_METRICS_TOKEN_HASH);
 
 // ─── Stripe init ─────────────────────────────────────────────────────────────
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);

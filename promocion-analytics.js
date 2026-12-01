@@ -442,5 +442,6 @@ async function dispositivoCheckout(db, sessionId, destinoSlug) {
 
 module.exports = {
   guardarEventoPromo, registrarMetricasPromocion, registrarCheckoutActividad, registrarCompraPagada,
-  normalizarVisitaId, atribucionValida, dispositivoCheckout
+  normalizarVisitaId, atribucionValida, dispositivoCheckout,
+  coleccionEventos, fechaLocal, normalizarDispositivo, CURSOS_MEDIDOS, ZONA_HORARIA
 };

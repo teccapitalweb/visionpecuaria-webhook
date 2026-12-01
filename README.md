@@ -9,6 +9,7 @@ Webhook que conecta Stripe con Firebase Firestore + Auth para la plataforma VIP 
 - `STRIPE_PRICE_MENSUAL` — price_... membresía mensual
 - `STRIPE_PRICE_ANUAL` — price_... membresía anual
 - `META_CONVERSIONS_ACCESS_TOKEN` — token privado de la API de conversiones para el píxel `2380050672518265`. Es opcional y se configura en Railway.
+- `TECCAPITAL_METRICS_TOKEN_HASH` — huella SHA-256 hexadecimal del secreto dedicado a la consulta de métricas de Tec Capital.
 
 ## Endpoints
 - `GET /` — Health check
@@ -23,6 +24,7 @@ Webhook que conecta Stripe con Firebase Firestore + Auth para la plataforma VIP 
 - Gallinas de Postura y Embutidos se miden por defecto. Un curso adicional de venta directa se añade desde `cursosVenta/{slug}` con `medirActividad: true`. Se excluyen Sexaje Avícola y los cursos con `ventaDirecta: false` o `regaloExclusivo: true`. Las rutas de promoción existentes se mantienen explícitas.
 - `GET /admin/cursos/promociones/metricas` admite `dias` de 1 a 90, `destinoSlug` y `origenSlug`. `origenSlug=directo` filtra visitas directas. `origenSlug=sin_atribucion` muestra pagos confirmados sin una visita registrada que los respalde. El reporte exige un token no revocado y un registro de administrador o el permiso `admin: true`.
 - Un `compra_pagada` refleja un abono positivo confirmado por Stripe. El embudo cruza inicios de checkout vinculados con sus montajes y pagos observados en el mismo periodo. Las compras históricas siguen en `GET /admin/cursos/compras` y pueden tener atribución o dispositivo desconocidos.
+- `GET /internal/tec-capital/cursos?days=365` entrega totales diarios de Gallinas y Embutidos en la zona horaria de Ciudad de México. Acepta de 1 a 365 días y requiere el secreto dedicado en `Authorization: Bearer`. Los cobros se agregan en centavos MXN y los campos sin datos observados se omiten. Si `truncated` es verdadero, la consulta omite los días incompletos producidos por el límite de lectura.
 
 ## Compras de cursos en Meta
 
