@@ -1,5 +1,5 @@
 const { createHash, timingSafeEqual } = require('node:crypto');
-const { OFERTAS_PROMOCIONALES } = require('./promociones-cursos');
+const { OFERTAS_PROMOCIONALES, precioVigenteCentavos } = require('./promociones-cursos');
 const { coleccionEventos, fechaLocal, normalizarDispositivo, CURSOS_MEDIDOS, ZONA_HORARIA } = require('./promocion-analytics');
 
 const MAX_RESULTADOS = 5000;
@@ -12,12 +12,23 @@ const METRICAS_EVENTOS = new Map([
   ['ya_pague', 'paidClicks']
 ]);
 const DISPOSITIVOS = { telefono: 'phone', computadora: 'desktop', tableta: 'tablet', desconocido: 'unknown' };
+const MAX_DETALLES = 500;
+const NOMBRES_CURSOS = { 'gallinas-de-postura': 'Gallinas de Postura', 'embutidos-artesanales': 'Embutidos Artesanales' };
+const ESTADOS_COMPRA = new Map([
+  ['confirmado', 'confirmed'], ['reembolsado', 'refunded'], ['pendiente', 'pending'],
+  ['expirado', 'expired'], ['fallido', 'failed'], ['registrado', 'registered']
+]);
+const CAMPOS_PEDIDOS = [...CAMPOS_COMPRAS, 'nombre', 'email', 'whatsapp', 'dispositivo', 'promoOrigenSlug'];
+const CAMPOS_PRECIOS = ['moneda', 'precioNormalCentavos', 'precioLanzamientoCentavos', 'precioNormal', 'precioLanzamiento'];
+const ESTADOS_CHECKOUT = new Map([
+  ['checkout_creado', 'created'], ['checkout_montado', 'opened'], ['compra_pagada', 'confirmed']
+]);
 
 async function consultar(coleccion, campoFecha, campos, inicio, fin) {
   const { docs } = await coleccion.where(campoFecha, '>=', inicio).where(campoFecha, '<=', fin)
     .orderBy(campoFecha, 'desc').limit(MAX_RESULTADOS + 1).select(...campos).get();
   // Si alcanzamos el límite, descartamos todo el último día porque su conteo sería parcial.
-  const corte = docs.length > MAX_RESULTADOS ? fechaLocal(new Date(docs.at(-1).data()[campoFecha])) : '';
+  const corte = docs.length > MAX_RESULTADOS ? fechaLocal(new Date(fechaISO(docs.at(-1).data()[campoFecha]) || fin)) : '';
   return { docs: docs.slice(0, MAX_RESULTADOS), corte };
 }
 
@@ -29,12 +40,15 @@ function filaDia(dias, instante, primerDia, corte) {
   return dias.get(date);
 }
 
-async function resumenTecCapital(db, days, ahora = new Date()) {
+function rangoTecCapital(days, ahora) {
   const inicio = new Date(`${fechaLocal(ahora)}T00:00:00.000Z`);
   inicio.setUTCDate(inicio.getUTCDate() - days + 1);
   const inicioISO = inicio.toISOString();
-  const primerDia = inicioISO.slice(0, 10);
-  const fin = ahora.toISOString();
+  return { inicioISO, primerDia: inicioISO.slice(0, 10), fin: ahora.toISOString() };
+}
+
+async function resumenTecCapital(db, days, ahora = new Date()) {
+  const { inicioISO, primerDia, fin } = rangoTecCapital(days, ahora);
   const compras = db.collection('comprasCurso');
 
   const [confirmadas, historicas, ...consultasCursos] = await Promise.all([
@@ -92,9 +106,157 @@ async function resumenTecCapital(db, days, ahora = new Date()) {
   return { source: 'vision', generatedAt: fin, timeZone: ZONA_HORARIA, courses };
 }
 
+function fechaISO(valor) {
+  let fecha = valor;
+  if (typeof valor === 'string') fecha = new Date(valor);
+  if (typeof valor?.toDate === 'function') fecha = valor.toDate();
+  return fecha instanceof Date && Number.isFinite(fecha.getTime()) ? fecha.toISOString() : null;
+}
+
+function texto(valor, max) {
+  return typeof valor === 'string' ? valor.trim().slice(0, max) : '';
+}
+
+function fechaEnRango(fecha, rango) {
+  return fecha && fecha <= rango.fin && fechaLocal(new Date(fecha)) >= rango.primerDia;
+}
+
+async function leerRegistrosCurso(db, slug, rango, nombreColeccion, campoSlug, camposFecha, fieldMask, fechaEsTimestamp = false) {
+  const coleccion = db.collection(nombreColeccion);
+  // Usamos los índices de fecha existentes. Solo pedimos los campos de contacto tras seleccionar el curso.
+  const inicio = fechaEsTimestamp ? new Date(rango.inicioISO) : rango.inicioISO;
+  const fin = fechaEsTimestamp ? new Date(rango.fin) : rango.fin;
+  const consultas = await Promise.all(camposFecha.map(campo => consultar(coleccion, campo, [campoSlug, ...camposFecha], inicio, fin)));
+  const candidatos = [...new Map(consultas.flatMap(({ docs }) => docs).map(doc => [doc.id, doc])).values()]
+    .flatMap(doc => {
+      const datos = doc.data();
+      const date = camposFecha.map(campo => fechaISO(datos[campo])).find(Boolean);
+      return datos[campoSlug] === slug && fechaEnRango(date, rango) ? [{ ref: doc.ref, date }] : [];
+    })
+    .sort((a, b) => b.date.localeCompare(a.date));
+
+  const refs = candidatos.slice(0, MAX_DETALLES).map(({ ref }) => ref);
+  const docs = refs.length ? await db.getAll(...refs, { fieldMask: [...new Set([campoSlug, ...camposFecha, ...fieldMask])] }) : [];
+  return {
+    records: docs.flatMap(doc => {
+      const datos = doc.data();
+      const date = datos && camposFecha.map(campo => fechaISO(datos[campo])).find(Boolean);
+      return datos?.[campoSlug] === slug && fechaEnRango(date, rango) ? [{ id: doc.id, date, datos }] : [];
+    }),
+    truncated: candidatos.length > MAX_DETALLES || consultas.some(({ corte }) => Boolean(corte))
+  };
+}
+
+async function actividadCursoTecCapital(db, slug, rango) {
+  const atribuciones = [null, ...OFERTAS_PROMOCIONALES.filter(oferta => oferta.destinoSlug === slug).map(oferta => oferta.origenSlug), 'sin_atribucion'];
+  const eventos = await Promise.all(atribuciones.map(origen => consultar(
+    coleccionEventos(db, origen, slug), 'fechaEn', [...CAMPOS_EVENTOS, 'modo', 'duracionSeg', 'checkoutRef'], rango.inicioISO, rango.fin
+  )));
+  const video = {};
+  const embudo = { created: new Set(), opened: new Set(), confirmed: new Set() };
+  const origins = [];
+  const corte = eventos.map(({ corte }) => corte).sort().at(-1);
+
+  for (const [index, { docs }] of eventos.entries()) {
+    const origen = atribuciones[index];
+    const totales = {};
+    for (const doc of docs) {
+      const { tipo, fechaEn, modo, duracionSeg, checkoutRef } = doc.data();
+      const fecha = fechaISO(fechaEn);
+      if (!fechaEnRango(fecha, rango) || fechaLocal(new Date(fecha)) <= corte) continue;
+      const metrica = METRICAS_EVENTOS.get(tipo);
+      if (metrica) totales[metrica] = (totales[metrica] || 0) + 1;
+      const etapa = ESTADOS_CHECKOUT.get(tipo);
+      if (etapa) embudo[etapa].add(checkoutRef || doc.id);
+      if (tipo === 'video_reproducido') {
+        video.plays = (video.plays || 0) + 1;
+        if (modo === 'manual') video.manual = (video.manual || 0) + 1;
+        if (modo === 'automatico') video.automatic = (video.automatic || 0) + 1;
+      }
+      if (tipo === 'video_tiempo' && Number.isSafeInteger(duracionSeg) && duracionSeg >= 0) {
+        video.seconds = (video.seconds || 0) + duracionSeg;
+      }
+    }
+    if (Object.keys(totales).length) {
+      const name = origen === 'sin_atribucion' ? 'Sin atribución' : NOMBRES_CURSOS[origen] || 'Directo';
+      origins.push({ name, ...totales });
+    }
+  }
+  const checkout = Object.fromEntries(Object.entries(embudo).filter(([, refs]) => refs.size).map(([etapa, refs]) => [etapa, refs.size]));
+  return {
+    origins,
+    ...(Object.keys(video).length ? { video } : {}),
+    ...(Object.keys(checkout).length ? { checkout } : {}),
+    truncated: Boolean(corte)
+  };
+}
+
+async function detalleTecCapital(db, slug, days, ahora = new Date()) {
+  const rango = rangoTecCapital(days, ahora);
+  const [pedidos, solicitudes, emitidos, enviados, [curso], actividad] = await Promise.all([
+    leerRegistrosCurso(db, slug, rango, 'comprasCurso', 'slug', ['confirmadoEn', 'fechaCompra'], CAMPOS_PEDIDOS),
+    leerRegistrosCurso(db, slug, rango, 'solicitudesCertificado', 'slug', ['fechaSolicitud'], ['nombreCompleto', 'email', 'folio', 'estado']),
+    leerRegistrosCurso(db, slug, rango, 'certificados', 'cursoSlug', ['fechaEmision'], ['nombre', 'email', 'folio', 'estado']),
+    leerRegistrosCurso(db, slug, rango, 'comprasCurso', 'slug', ['fechaEnvioCertificado'], ['nombre', 'email', 'certificadoEnviado'], true),
+    db.getAll(db.collection('cursosVenta').doc(slug), { fieldMask: CAMPOS_PRECIOS }),
+    actividadCursoTecCapital(db, slug, rango)
+  ]);
+  const orders = pedidos.records.map(({ date, datos }) => {
+    const status = ESTADOS_COMPRA.get(datos.estado);
+    const origin = Object.hasOwn(NOMBRES_CURSOS, datos.promoOrigenSlug) ? NOMBRES_CURSOS[datos.promoOrigenSlug] : '';
+    const monto = datos.montoPagadoCentavos;
+    return {
+      date, ...(status ? { status } : {}), name: texto(datos.nombre, 160), email: texto(datos.email, 320), phone: texto(datos.whatsapp, 40),
+      ...(origin ? { origin } : {}), device: DISPOSITIVOS[normalizarDispositivo(datos.dispositivo)],
+      ...(Number.isSafeInteger(monto) && monto >= 0 ? { amountCents: monto } : {}),
+      currency: /^[a-z]{3}$/i.test(datos.moneda || '') ? datos.moneda.toUpperCase() : 'MXN'
+    };
+  }).sort((a, b) => b.date.localeCompare(a.date));
+
+  const certificados = new Map();
+  function guardarCertificado(id, date, datos, status) {
+    const email = texto(datos.email, 320);
+    const key = email ? email.toLowerCase() : id;
+    const anterior = certificados.get(key);
+    if (anterior?.status === status && anterior.date > date) return;
+    certificados.set(key, {
+      date, name: texto(datos.nombreCompleto || datos.nombre, 160) || anterior?.name || '', email,
+      folio: texto(datos.folio, 60) || anterior?.folio || '', status
+    });
+  }
+  for (const { id, date, datos } of solicitudes.records) {
+    guardarCertificado(id, date, datos, texto(datos.estado, 40) || 'pendiente');
+  }
+  for (const { id, date, datos } of emitidos.records) {
+    guardarCertificado(id, date, datos, texto(datos.estado, 40) || 'emitido');
+  }
+  for (const { id, date, datos } of enviados.records) {
+    if (datos.certificadoEnviado === true) guardarCertificado(id, date, datos, 'enviado');
+  }
+  const certificates = [...certificados.values()].sort((a, b) => b.date.localeCompare(a.date));
+  const precios = curso.data();
+  let prices;
+  if (precios && /^mxn$/i.test(precios.moneda || 'mxn')) {
+    prices = { currency: 'MXN' };
+    const regular = precios.precioNormalCentavos ?? Math.round(precios.precioNormal * 100);
+    const lanzamiento = precios.precioLanzamientoCentavos ?? Math.round(precios.precioLanzamiento * 100);
+    const vigente = precioVigenteCentavos(precios);
+    if (Number.isSafeInteger(regular) && regular >= 0) prices.regularCents = regular;
+    if (Number.isSafeInteger(lanzamiento) && lanzamiento >= 0) prices.launchCents = lanzamiento;
+    if (Number.isSafeInteger(vigente) && vigente > 0) prices.currentCents = vigente;
+    if (Object.keys(prices).length === 1) prices = undefined;
+  }
+
+  return {
+    source: 'vision', slug, generatedAt: rango.fin, timeZone: ZONA_HORARIA, ...actividad,
+    truncated: pedidos.truncated || solicitudes.truncated || emitidos.truncated || enviados.truncated || actividad.truncated || certificates.length > MAX_DETALLES,
+    orders, certificates: certificates.slice(0, MAX_DETALLES), ...(prices ? { prices } : {})
+  };
+}
+
 function registrarMetricasTecCapital(app, db, tokenHash, log = console) {
   const hashConfigurado = /^[a-f0-9]{64}$/i.test(tokenHash || '') ? Buffer.from(tokenHash, 'hex') : null;
-  app.get('/internal/tec-capital/cursos', async (req, res) => {
+  const manejar = async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     if (!hashConfigurado) return res.status(503).json({ error: 'Sin conexión de métricas configurada' });
 
@@ -103,18 +265,22 @@ function registrarMetricasTecCapital(app, db, tokenHash, log = console) {
       return res.status(401).json({ error: 'No autorizado' });
     }
 
-    const dias = req.query.days ?? '365';
+    const slug = req.params?.slug;
+    if (slug && !CURSOS_MEDIDOS.includes(slug)) return res.status(404).json({ error: 'Curso no disponible' });
+    const dias = req.query.days ?? (slug ? '30' : '365');
     if (typeof dias !== 'string' || !/^[1-9]\d{0,2}$/.test(dias) || Number(dias) > 365) {
       return res.status(400).json({ error: 'days debe estar entre 1 y 365' });
     }
 
     try {
-      return res.json(await resumenTecCapital(db, Number(dias)));
+      return res.json(await (slug ? detalleTecCapital(db, slug, Number(dias)) : resumenTecCapital(db, Number(dias))));
     } catch (error) {
       log.error('No se pudieron consultar las métricas de Tec Capital', error.code || error.name);
       return res.status(502).json({ error: 'No se pudieron consultar las métricas de Visión Pecuaria' });
     }
-  });
+  };
+  app.get('/internal/tec-capital/cursos', manejar);
+  app.get('/internal/tec-capital/cursos/:slug', manejar);
 }
 
-module.exports = { registrarMetricasTecCapital, resumenTecCapital };
+module.exports = { registrarMetricasTecCapital, resumenTecCapital, detalleTecCapital };

@@ -1,12 +1,20 @@
 // Dobles en memoria de Firestore / Auth / Stripe para pruebas locales.
 // No tocan producción: nunca se conectan a Firebase ni a Stripe.
 
-function clone(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }
+function clone(v) { return structuredClone(v); }
 
 class FakeDB {
   constructor() { this.data = new Map(); this.autoId = 0; }
   _get(path) { return this.data.get(path); }
   collection(name) { return new FakeCollection(this, name); }
+  async getAll(...args) {
+    const { fieldMask } = args.pop();
+    return args.map(ref => {
+      const data = this._get(ref.path);
+      const fields = data && Object.fromEntries(fieldMask.filter(f => Object.hasOwn(data, f)).map(f => [f, data[f]]));
+      return new FakeSnap(ref.id, fields, ref);
+    });
+  }
   async runTransaction(fn) {
     const tx = {
       get: (ref) => ref.get(),
