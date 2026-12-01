@@ -25,6 +25,7 @@ Webhook que conecta Stripe con Firebase Firestore + Auth para la plataforma VIP 
 - `GET /admin/cursos/promociones/metricas` admite `dias` de 1 a 90, `destinoSlug` y `origenSlug`. `origenSlug=directo` filtra visitas directas. `origenSlug=sin_atribucion` muestra pagos confirmados sin una visita registrada que los respalde. El reporte exige un token no revocado y un registro de administrador o el permiso `admin: true`.
 - Un `compra_pagada` refleja un abono positivo confirmado por Stripe. El embudo cruza inicios de checkout vinculados con sus montajes y pagos observados en el mismo periodo. Las compras históricas siguen en `GET /admin/cursos/compras` y pueden tener atribución o dispositivo desconocidos.
 - `GET /internal/tec-capital/cursos?days=365` entrega totales diarios de Gallinas y Embutidos en la zona horaria de Ciudad de México. Acepta de 1 a 365 días y requiere el secreto dedicado en `Authorization: Bearer`. Los cobros se agregan en centavos MXN y los campos sin datos observados se omiten. Si `truncated` es verdadero, la consulta omite los días incompletos producidos por el límite de lectura.
+- `GET /internal/tec-capital/cursos/:slug?days=30` usa el mismo secreto para consultar una ficha privada de Gallinas o Embutidos. Incluye pedidos y datos de contacto, precios, certificados vinculados y actividad agregada del curso. Devuelve hasta 500 pedidos y 500 certificados. Incluye `Cache-Control: private, no-store`.
 
 ## Compras de cursos en Meta
 
