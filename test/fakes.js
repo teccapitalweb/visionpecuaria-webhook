@@ -51,19 +51,24 @@ class FakeDoc {
 }
 
 class FakeQuery {
-  constructor(db, path, filters = [], lim = null, order = null) { Object.assign(this, { db, path, filters, lim, order }); }
-  where(f, op, v) { return new FakeQuery(this.db, this.path, [...this.filters, [f, op, v]], this.lim, this.order); }
-  limit(n) { return new FakeQuery(this.db, this.path, this.filters, n, this.order); }
-  orderBy(f, dir) { return new FakeQuery(this.db, this.path, this.filters, this.lim, [f, dir]); }
+  constructor(db, path, filters = [], lim = null, order = null, fields = null) { Object.assign(this, { db, path, filters, lim, order, fields }); }
+  where(f, op, v) { return new FakeQuery(this.db, this.path, [...this.filters, [f, op, v]], this.lim, this.order, this.fields); }
+  limit(n) { return new FakeQuery(this.db, this.path, this.filters, n, this.order, this.fields); }
+  orderBy(f, dir) { return new FakeQuery(this.db, this.path, this.filters, this.lim, [f, dir], this.fields); }
+  select(...fields) { return new FakeQuery(this.db, this.path, this.filters, this.lim, this.order, fields); }
   async get() {
     const depth = this.path.split('/').length + 1;
     let docs = [...this.db.data.entries()]
       .filter(([k]) => k.startsWith(this.path + '/') && k.split('/').length === depth)
       .filter(([, v]) => this.filters.every(([f, op, val]) => {
         if (op === '>=') return v[f] >= val;
+        if (op === '<=') return v[f] <= val;
         return v[f] === val;
       }))
-      .map(([k, v]) => new FakeSnap(k.split('/').pop(), clone(v), new FakeDoc(this.db, k)));
+      .map(([k, v]) => {
+        const data = this.fields ? Object.fromEntries(this.fields.map(field => [field, v[field]])) : v;
+        return new FakeSnap(k.split('/').pop(), clone(data), new FakeDoc(this.db, k));
+      });
     if (this.order) {
       const [f, dir] = this.order;
       docs.sort((a, b) => String(a._d[f]).localeCompare(String(b._d[f])) * (dir === 'desc' ? -1 : 1));
