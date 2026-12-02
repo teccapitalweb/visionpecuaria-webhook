@@ -1,11 +1,13 @@
 const { orientacionBase } = require('./gallo-orientacion');
 const { consultarBiblioteca } = require('./gallo-biblioteca');
+const { orientarParvada, orientarLote } = require('./gallo-herramientas');
 
 const EMBUTIDOS = 'embutidos-artesanales';
+const GALLINAS = 'gallinas-de-postura';
 const MAESTRO_LOTES = 'Maestro de Lotes';
 
 const CURSOS = {
-  'gallinas-de-postura': {
+  [GALLINAS]: {
     nombre: 'Manejo Profesional de Gallinas de Postura',
     menciones: /\b(gallinas?|ponedoras?|postura|parvada)\b/,
     unidades: [
@@ -46,8 +48,31 @@ const MAX_CUENTAS = 3000;
 const VENTANA_MS = 60 * 1000;
 const MAX_POR_VENTANA = 12;
 
+const CORRECCIONES = {
+  q: 'que',
+  simuladdor: 'simulador',
+  formuladdor: 'formulador',
+  parbada: 'parvada',
+  loztes: 'lotes',
+  lottez: 'lotes',
+  porsentaje: 'porcentaje',
+  porcentje: 'porcentaje',
+  iluminasion: 'iluminacion',
+  chorrizo: 'chorizo',
+  certifcado: 'certificado',
+  constansia: 'constancia',
+  materiiales: 'materiales',
+  recettario: 'recetario'
+};
+const ERRORES_COMUNES = new RegExp('\\b(?:' + Object.keys(CORRECCIONES).join('|') + ')\\b', 'g');
+
+function desacentuar(texto) {
+  return texto.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+}
+
 function normalizar(texto) {
-  return texto.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  return desacentuar(texto).replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(ERRORES_COMUNES, palabra => CORRECCIONES[palabra]);
 }
 
 function cursoMencionado(texto) {
@@ -148,11 +173,11 @@ const AYUDA = {
   video: 'Vuelve a abrir la clase desde Clases y recarga la página. Si la grabación aparece pendiente, todavía no está publicada. Si un video publicado sigue sin abrir, prueba con otra conexión o envía a soporte el nombre de la clase y una captura del error.',
   pago: 'Si ya pagaste, entra al aula con el mismo correo que usaste en Stripe. Si el pago sigue pendiente, espera la confirmación del medio de pago. Para revisar un cobro, factura o devolución, usa Soporte WhatsApp desde el panel. Comparte tu comprobante solo por el canal oficial y evita enviar datos de tu tarjeta.',
   precio: 'Si compraste Gallinas de Postura o Embutidos, abre Clases y revisa la recomendación del otro curso. La tarjeta muestra el precio de alumno cuando tu cuenta cumple los requisitos. Abre el enlace con el mismo correo con el que hiciste la compra para conservar el beneficio al pagar.',
-  materiales: 'Entra a Materiales dentro de tu curso y abre la tarjeta del archivo. Puedes leerlo dentro del visor y usar Descargar para guardarlo. Si ves un error, intenta abrirlo otra vez desde Materiales y avisa a soporte si persiste.',
+  materiales: 'Entra a Materiales dentro de tu curso desde la pestaña Curso y abre la tarjeta del archivo. Puedes leerlo dentro del visor y usar Descargar para guardarlo. Si ves un error, intenta abrirlo otra vez desde Materiales y avisa a soporte si persiste.',
   acceso: 'Entra desde la página del curso con Ya compré o abre el Aula. Usa el mismo correo con el que pagaste y verifica que sea la cuenta correcta. Si la compra está confirmada y no aparece, contacta a Soporte desde el panel.',
   progreso: 'Abre Clases y elige una grabación. Puedes retomar tu curso desde Inicio y marcar como vista una clase que ya terminaste. El avance se guarda por separado en cada curso.',
   soporte: 'Abre Cuenta o el menú del curso y toca Soporte WhatsApp. Describe qué intentabas hacer y adjunta una captura si hubo un error. Comparte datos de pago o comprobantes solo con el equipo por su canal oficial.',
-  clases: 'Abre Clases desde la barra del curso y toca la portada de la grabación. Si todavía está marcada como pendiente, revisa más tarde desde el mismo lugar. Desde Inicio puedes retomar la última clase.'
+  clases: 'Abre Curso y elige Clases. Toca la portada de la grabación. Si figura como pendiente, revisa más tarde en el mismo lugar. Desde Inicio puedes retomar la última clase.'
 };
 
 function armarRespuesta(cursoActual, mensaje, historial, ficha) {
@@ -168,8 +193,11 @@ function armarRespuesta(cursoActual, mensaje, historial, ficha) {
   if (orientacion) return orientacion;
   const pideContenidoAula = /\b(?:que dicen de|que se estudia|que incluye el curso|en que (?:clase|modulo|video) (?!de\b)|temario|donde veo (?:mis|las) clases|descarg\w*|[cs]ertif\w*|entra\w* al aula|stripe|ya pague)\b/.test(texto);
   const consultaClases = buscarClases(texto);
-  if (esMaestro && !pideContenidoAula && !consultaClases && /\b(?:formulador de lotes|merma|rendimiento|costo por kilo|precio por kilo)\b/.test(texto)) {
-    return { texto: 'En tu aula, abre Herramienta para usar el Formulador de Lotes. Elige el producto y ajusta los kilos del lote, los costos y la merma esperada. El rendimiento estima cuántos kilos vendibles obtienes. El costo por kilo divide el costo total del lote entre esos kilos.', reformular: false };
+  if (!consultaClases) {
+    const mensajeConCantidades = desacentuar(mensaje);
+    const practica = esMaestro ? orientarLote(texto, mensajeConCantidades, pideContenidoAula) :
+      cursoActual === GALLINAS && !pideContenidoAula ? orientarParvada(texto, mensajeConCantidades) : null;
+    if (practica) return practica;
   }
   if (!esMaestro && !pideContenidoAula) {
     const consulta = consultarBiblioteca(texto, anteriores);
