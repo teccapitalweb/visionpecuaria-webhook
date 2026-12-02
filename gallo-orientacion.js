@@ -33,12 +33,14 @@ function pideVigencia(texto) {
   return contenido && disponibilidad && plazo;
 }
 
-function orientacionBase(textoNormalizado, cursoSlug, historialNormalizado = []) {
+function orientacionBase(textoNormalizado, cursoSlug, historialNormalizado = [], { avicultura = true } = {}) {
   const texto = textoNormalizado;
   const anterior = historialNormalizado[0] || '';
   const aves = /\b(pollit\w*|pollos?|gallinas?|aves?|parvada|ponedoras?)\b/;
-  const salud = orientarAves(texto, historialNormalizado);
-  if (salud) return salud;
+  if (avicultura) {
+    const salud = orientarAves(texto, historialNormalizado);
+    if (salud) return salud;
+  }
 
   const certificado = /\b([cs]ertif\w*|constancia|diploma)\b/;
   const retraso = /\b(cuando|cuanto tarda|cuanto tiempo|cuanto demoran|fecha|plazo|lleg\w*|tard\w*)\b/;
@@ -57,6 +59,7 @@ function orientacionBase(textoNormalizado, cursoSlug, historialNormalizado = [])
       fuentes: [{ titulo: 'Visión Pecuaria · ' + publicacion.nombre, url: publicacion.url }]
     };
   }
+  if (!avicultura) return null;
 
   if (/\b(?:que es|que significa|definicion de|en que consiste|explica\w*) (?:la )?avicultura\b|^avicultura$/.test(texto)) {
     return {
