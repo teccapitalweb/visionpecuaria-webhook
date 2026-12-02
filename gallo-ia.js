@@ -5,6 +5,8 @@ const { orientarParvada, orientarLote } = require('./gallo-herramientas');
 const EMBUTIDOS = 'embutidos-artesanales';
 const GALLINAS = 'gallinas-de-postura';
 const MAESTRO_LOTES = 'Maestro de Lotes';
+const RUTAS_CURSO = { clases: 'Curso → Clases', materiales: 'Curso → Materiales' };
+const RUTAS_AULA = { clases: 'Clases', materiales: 'Materiales' };
 
 const CURSOS = {
   [GALLINAS]: {
@@ -130,7 +132,7 @@ function buscarClases(texto) {
   return null;
 }
 
-function fichaDeClases(curso, ficha, consulta, texto, anteriores) {
+function fichaDeClases(curso, ficha, consulta, texto, anteriores, rutaClases) {
   if (!ficha) {
     const temas = curso.unidades.map(([nombre]) => nombre.toLowerCase()).join(', ');
     return `El temario público de ${curso.nombre} incluye ${temas}. Para consultar la lista exacta y las grabaciones publicadas, abre ese curso desde Mis cursos con una cuenta que tenga acceso.`;
@@ -141,14 +143,14 @@ function fichaDeClases(curso, ficha, consulta, texto, anteriores) {
   const publicadas = clases.filter(clase => clase.estado === 'publicada').length;
   const pendientes = clases.length - publicadas;
   const cantidad = `El aula de ${curso.nombre} muestra ${clases.length} ${clases.length === 1 ? 'clase' : 'clases'}. ${publicadas} ${publicadas === 1 ? 'grabación publicada' : 'grabaciones publicadas'}${pendientes ? ` y ${pendientes} ${pendientes === 1 ? 'pendiente' : 'pendientes'}` : ''}.`;
-  if (consulta.tipo === 'cantidad') return cantidad;
+  if (consulta.tipo === 'cantidad') return `${cantidad} Ve a ${rutaClases} para revisar el listado.`;
 
   const nombreClase = (clase, i) => `Clase ${i + 1} · ${clase.titulo}${clase.estado === 'pendiente' ? ' (grabación pendiente)' : ''}`;
-  const abrir = 'En el aula, abre Clases para verla cuando esté publicada.';
+  const abrir = `En el aula, ve a ${rutaClases} para ver las grabaciones publicadas.`;
   if (consulta.tipo === 'numero') {
     const indice = consulta.numero - 1;
     const clase = clases[indice];
-    return clase ? `${nombreClase(clase, indice)}. ${clase.estado === 'pendiente' ? 'Consulta su estado en Clases.' : abrir}` : `${cantidad} Abre Clases para revisar el listado.`;
+    return clase ? `${nombreClase(clase, indice)}. ${clase.estado === 'pendiente' ? `Consulta su estado en ${rutaClases}.` : abrir}` : `${cantidad} Ve a ${rutaClases} para revisar el listado.`;
   }
 
   if (consulta.tipo === 'buscar') {
@@ -162,7 +164,7 @@ function fichaDeClases(curso, ficha, consulta, texto, anteriores) {
   }
 
   const lista = clases.map(nombreClase).join('\n');
-  return `${cantidad}\n${lista}`;
+  return `${cantidad}\n${lista}\n${abrir}`;
 }
 
 const AYUDA = {
@@ -170,14 +172,14 @@ const AYUDA = {
   certificado: 'Abre Mi certificado en el menú del curso. En el teléfono, toca Cuenta y después Ir a mi certificado o Ver certificado. Ahí puedes solicitarlo, consultar su estado y abrirlo cuando esté listo. Para corregir datos de una solicitud enviada, contacta a Soporte de Visión Pecuaria.',
   regalo: 'Revisa Mis cursos en el Aula. Cuando el acceso al regalo de Sexaje Avícola queda activado, aparece como un curso independiente con sus clases y materiales. Si usaste otro correo o el regalo no aparece después de confirmarse el pago, usa Soporte WhatsApp desde el panel.',
   contrasena: 'En la pantalla de acceso, elige Olvidé mi contraseña e indica el mismo correo con el que hiciste la compra. Revisa también spam. Si entraste con Google, vuelve a usar Continuar con Google con esa misma cuenta.',
-  video: 'Vuelve a abrir la clase desde Clases y recarga la página. Si la grabación aparece pendiente, todavía no está publicada. Si un video publicado sigue sin abrir, prueba con otra conexión o envía a soporte el nombre de la clase y una captura del error.',
+  video: ({ clases }) => `Vuelve a abrir la clase desde ${clases} y recarga la página. Si la grabación aparece pendiente, todavía no está publicada. Si un video publicado sigue sin abrir, prueba con otra conexión o envía a soporte el nombre de la clase y una captura del error.`,
   pago: 'Si ya pagaste, entra al aula con el mismo correo que usaste en Stripe. Si el pago sigue pendiente, espera la confirmación del medio de pago. Para revisar un cobro, factura o devolución, usa Soporte WhatsApp desde el panel. Comparte tu comprobante solo por el canal oficial y evita enviar datos de tu tarjeta.',
-  precio: 'Si compraste Gallinas de Postura o Embutidos, abre Clases y revisa la recomendación del otro curso. La tarjeta muestra el precio de alumno cuando tu cuenta cumple los requisitos. Abre el enlace con el mismo correo con el que hiciste la compra para conservar el beneficio al pagar.',
-  materiales: 'Entra a Materiales dentro de tu curso desde la pestaña Curso y abre la tarjeta del archivo. Puedes leerlo dentro del visor y usar Descargar para guardarlo. Si ves un error, intenta abrirlo otra vez desde Materiales y avisa a soporte si persiste.',
+  precio: `Si compraste Gallinas de Postura o Embutidos, ve a ${RUTAS_CURSO.clases} y revisa la recomendación del otro curso. La tarjeta muestra el precio de alumno cuando tu cuenta cumple los requisitos. Abre el enlace con el mismo correo con el que hiciste la compra para conservar el beneficio al pagar.`,
+  materiales: ({ materiales }) => `Entra a ${materiales} y abre la tarjeta del archivo. Puedes leerlo dentro del visor y usar Descargar para guardarlo. Si aparece un error, vuelve a abrir el material desde esa sección y avisa a soporte si persiste.`,
   acceso: 'Entra desde la página del curso con Ya compré o abre el Aula. Usa el mismo correo con el que pagaste y verifica que sea la cuenta correcta. Si la compra está confirmada y no aparece, contacta a Soporte desde el panel.',
-  progreso: 'Abre Clases y elige una grabación. Puedes retomar tu curso desde Inicio y marcar como vista una clase que ya terminaste. El avance se guarda por separado en cada curso.',
+  progreso: ({ clases }) => `Ve a ${clases} y elige una grabación. Puedes retomar tu curso desde Inicio y marcar como vista una clase que ya terminaste. El avance se guarda por separado en cada curso.`,
   soporte: 'Abre Cuenta o el menú del curso y toca Soporte WhatsApp. Describe qué intentabas hacer y adjunta una captura si hubo un error. Comparte datos de pago o comprobantes solo con el equipo por su canal oficial.',
-  clases: 'Abre Curso y elige Clases. Toca la portada de la grabación. Si figura como pendiente, revisa más tarde en el mismo lugar. Desde Inicio puedes retomar la última clase.'
+  clases: ({ clases }) => `Ve a ${clases} y toca la portada de la grabación. Si figura como pendiente, revisa más tarde en el mismo lugar. Desde Inicio puedes retomar la última clase.`
 };
 
 function armarRespuesta(cursoActual, mensaje, historial, ficha) {
@@ -185,6 +187,7 @@ function armarRespuesta(cursoActual, mensaje, historial, ficha) {
   const anteriores = historialUsuario(historial);
   const slug = cursoDePregunta(cursoActual, texto, anteriores);
   const curso = CURSOS[slug];
+  const rutas = slug === 'sexaje-avicola' ? RUTAS_AULA : RUTAS_CURSO;
   const esMaestro = cursoActual === EMBUTIDOS;
   if (esMaestro && /^(?:(?:hola|buenos dias|buenas tardes|buenas noches|buenas|que tal|hey)(?: (?:maestro de lotes|(?:mi )?gallo(?: ia)?))?|quien eres|como te llamas)$/.test(texto)) {
     return { texto: `¡Hola! Soy ${MAESTRO_LOTES}. Puedo ayudarte con el Formulador de Lotes, el costeo, el rendimiento y las clases de Embutidos Artesanales. ¿Qué quieres revisar?`, reformular: false };
@@ -226,7 +229,7 @@ function armarRespuesta(cursoActual, mensaje, historial, ficha) {
   }
 
   const consulta = (!tema || ['temario', 'clases', 'regalo'].includes(tema)) ? consultaClases : null;
-  if (consulta) return { texto: fichaDeClases(curso, ficha, consulta, texto, anteriores), reformular: false };
+  if (consulta) return { texto: fichaDeClases(curso, ficha, consulta, texto, anteriores, rutas.clases), reformular: false };
 
   if (tema === 'temario') {
     if (/quien|ponente|instructor/.test(texto)) {
@@ -242,7 +245,8 @@ function armarRespuesta(cursoActual, mensaje, historial, ficha) {
   if (tema === 'materiales' && slug === 'sexaje-avicola') {
     return { texto: 'Sexaje Avícola incluye cuatro presentaciones y un manual en PDF. Abre el curso en el Aula, entra a Materiales y toca la portada del archivo. También puedes descargarlo desde el visor.', reformular: false };
   }
-  if (tema && AYUDA[tema]) return { texto: AYUDA[tema], reformular: false };
+  const ayuda = AYUDA[tema];
+  if (ayuda) return { texto: typeof ayuda === 'function' ? ayuda(rutas) : ayuda, reformular: false };
 
   if (unidad) {
     const nombre = curso.unidades[unidad.indice][0];

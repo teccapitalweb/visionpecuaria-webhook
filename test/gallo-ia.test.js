@@ -20,7 +20,7 @@ test('Gallo orienta preguntas de soporte incluso con errores comunes de escritur
   const casos = [
     ['No me carga el bideo', /Vuelve a abrir la clase/],
     ['Q hago para ver mi certifcado', /Abre Mi certificado/],
-    ['¿Donde sale mi presentasion PDF?', /Abre|Entra a Materiales/],
+    ['¿Donde sale mi presentasion PDF?', /Curso → Materiales/],
     ['Ya pague y no me aparecen mis cursos', /mismo correo que usaste en Stripe/],
     ['¿Dónde sale mi curso de regalo?', /Mis cursos/],
     ['Cuanto cuesta Embutidos con el descuento?', /tarjeta muestra el precio de alumno/]
@@ -101,7 +101,7 @@ test('Gallo separa la navegación, el cálculo de postura y la urgencia veterina
   assert.doesNotMatch(armarRespuesta(gallinas, 'Porcentaje de postura con 100 aves y 470 huevos esta semana', []).texto, /470 %/);
   assert.match(armarRespuesta(gallinas, '¿Cómo saco el costo por huevo si gasté $1,260 y vendí 600 huevos?', []).texto, /\$2\.10 MXN/);
   const ficha = { clases: [{ titulo: 'Iluminación y alojamiento', estado: 'publicada' }] };
-  assert.match(armarRespuesta(gallinas, '¿En q clase hablan de iluminasion?', [], ficha).texto, /Clase 1 · Iluminación/);
+  assert.match(armarRespuesta(gallinas, '¿En q clase hablan de iluminasion?', [], ficha).texto, /Clase 1 · Iluminación.*Curso → Clases/);
   assert.match(armarRespuesta(gallinas, 'Mis gallinas no pueden respirar. ¿Cómo uso el Simulador de Parvada?', []).texto, /^Contacta cuanto antes/);
 });
 
@@ -150,9 +150,20 @@ test('Gallo usa el número y la ubicación que ya indicó el alumno en el video'
 test('Gallo separa sugerencias técnicas de las rutas del aula', () => {
   const consulta = armarRespuesta(gallinas, 'que material pongo en la cama de mis poyitos', []);
   assert.match(consulta.texto, /cama/i);
-  assert.doesNotMatch(consulta.texto, /Entra a Materiales|temario/);
+  assert.doesNotMatch(consulta.texto, /Curso → Materiales|temario/);
   assert.ok(consulta.fuentes.some(f => typeof f.url === 'string' && f.url.startsWith('https:')));
-  assert.match(armarRespuesta(gallinas, '¿Cómo descargo el manual de manejo de pollitos?', []).texto, /Entra a Materiales/);
+  assert.match(armarRespuesta(gallinas, '¿Cómo descargo el manual de manejo de pollitos?', []).texto, /Curso → Materiales/);
+});
+
+test('la ayuda de cada curso menciona los rótulos reales del menú del alumno', () => {
+  const ficha = { clases: [{ titulo: 'Práctica guiada', estado: 'pendiente' }] };
+  for (const slug of [gallinas, 'embutidos-artesanales']) {
+    for (const mensaje of ['¿Cuál es la clase 1?', '¿Cuántas clases hay?', 'No me carga el video', '¿Dónde veo mi avance?']) {
+      assert.match(armarRespuesta(slug, mensaje, [], ficha).texto, /Curso → Clases/, mensaje);
+    }
+    assert.match(armarRespuesta(slug, '¿Dónde descargo el manual?', []).texto, /Curso → Materiales/);
+  }
+  assert.doesNotMatch(armarRespuesta('sexaje-avicola', '¿Cuál es la clase 1?', [], ficha).texto, /Curso → Clases/);
 });
 
 test('Gallo da recomendaciones breves por baja postura o calor y prioriza el triaje por síntomas', () => {

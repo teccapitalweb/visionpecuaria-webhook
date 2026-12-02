@@ -146,7 +146,7 @@ test('Mi Gallo IA requiere sesión y acceso al curso desde el que se abre', asyn
   const r = await chat('tGallinas');
   assert.equal(r.status, 200);
   assert.equal(r.data.modo, 'guia');
-  assert.match(r.data.respuesta, /Materiales dentro de tu curso/);
+  assert.match(r.data.respuesta, /Curso → Materiales/);
 });
 
 test('Mi Gallo IA usa títulos y conteos reales del aula solamente si se tiene acceso', async () => {

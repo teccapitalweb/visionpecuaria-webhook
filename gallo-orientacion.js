@@ -54,7 +54,7 @@ function orientacionBase(textoNormalizado, cursoSlug, historialNormalizado = [],
   const publicacion = PUBLICACION_CURSO[cursoSlug];
   if (publicacion && pideVigencia(texto)) {
     return {
-      texto: 'Las grabaciones de ' + publicacion.nombre + ' tienen acceso permanente, según la página del curso. Puedes consultar los materiales desde el aula mientras tu acceso esté activo. Si caduca un enlace de archivo, vuelve a abrir el material desde el aula para obtener un enlace disponible.',
+      texto: 'Las grabaciones de ' + publicacion.nombre + ' tienen acceso permanente, según la página del curso. Puedes consultar los materiales en Curso → Materiales mientras tu acceso esté activo. Si caduca un enlace de archivo, vuelve a abrirlo desde esa sección para obtener un enlace disponible.',
       reformular: false,
       fuentes: [{ titulo: 'Visión Pecuaria · ' + publicacion.nombre, url: publicacion.url }]
     };
