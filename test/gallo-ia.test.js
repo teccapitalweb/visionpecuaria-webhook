@@ -93,6 +93,33 @@ test('Maestro de Lotes mantiene la identidad y especialidad del aula de Embutido
   assert.match(armarRespuesta(embutidos, '¿Qué es la avicultura?', []).texto, /abre Mi Gallo IA en el aula de Gallinas/);
 });
 
+test('Gallo separa la navegación, el cálculo de postura y la urgencia veterinaria', () => {
+  assert.match(armarRespuesta(gallinas, '¿Cómo uso el simuladdor de parbada?', []).texto, /Herramienta.*Simulador de Parvada/);
+  const postura = armarRespuesta(gallinas, '¿Cómo calculo el porsentaje de postura? Tengo 100 gallinas y hoy recogí 83 huevos.', []);
+  assert.match(postura.texto, /83 %/);
+  assert.ok(postura.fuentes.some(f => f.url.includes('hyline.com')));
+  assert.doesNotMatch(armarRespuesta(gallinas, 'Porcentaje de postura con 100 aves y 470 huevos esta semana', []).texto, /470 %/);
+  assert.match(armarRespuesta(gallinas, '¿Cómo saco el costo por huevo si gasté $1,260 y vendí 600 huevos?', []).texto, /\$2\.10 MXN/);
+  const ficha = { clases: [{ titulo: 'Iluminación y alojamiento', estado: 'publicada' }] };
+  assert.match(armarRespuesta(gallinas, '¿En q clase hablan de iluminasion?', [], ficha).texto, /Clase 1 · Iluminación/);
+  assert.match(armarRespuesta(gallinas, 'Mis gallinas no pueden respirar. ¿Cómo uso el Simulador de Parvada?', []).texto, /^Contacta cuanto antes/);
+});
+
+test('Maestro de Lotes resuelve cálculos claros y distingue inocuidad, venta y constancia', () => {
+  const responder = mensaje => armarRespuesta('embutidos-artesanales', mensaje, []);
+  assert.match(responder('¿Cómo uso el formuladdor de lottez?').texto, /Herramienta.*Formulador de Lotes/);
+  assert.match(responder('¿Cuánto es la merma si empecé con 10 kg y terminé con 8 kg?').texto, /perdió 2 kg.*20 %/);
+  assert.match(responder('¿Cuánto es la merma si inicié con 12,5 kg y terminé con 10 kg?').texto, /perdió 2\.5 kg.*20 %/);
+  assert.match(responder('Si el lote costó $960 y rindió 8 kg, ¿cuánto cuesta por kilo?').texto, /\$120\.00 MXN por kilo/);
+  assert.doesNotMatch(responder('Si el lote costó $960 y rindió 0 kg, ¿cuánto cuesta por kilo?').texto, /Infinity|\$120/);
+  assert.match(responder('¿Dónde está mi constansia?').texto, /Abre Mi certificado/);
+  assert.match(responder('¿Qué certificación necesito para vender?').texto, /COFEPRIS.*Aviso de Funcionamiento/);
+  assert.match(responder('¿Qué es la cadena de frío?').texto, /desde la recepción hasta la entrega/);
+  const lote = responder('¿Puedo vender un lote que quedó toda la noche fuera del refrigerador? Huele bien.');
+  assert.match(lote.texto, /sepáralo y deséchalo/);
+  assert.ok(lote.fuentes.some(f => f.url.includes('fsis.usda.gov')));
+});
+
 test('Gallo usa el número y la ubicación que ya indicó el alumno en el video', () => {
   const alInicio = armarRespuesta(gallinas, 'Que tienen mis pollos', []);
   assert.match(alInicio.texto, /apetito.*respiración/);
