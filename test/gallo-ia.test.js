@@ -79,6 +79,20 @@ test('Gallo limita la cantidad de mensajes por cuenta durante su ventana', () =>
   assert.equal(esperar('alumno-2'), 0);
 });
 
+test('Maestro de Lotes mantiene la identidad y especialidad del aula de Embutidos', () => {
+  const embutidos = 'embutidos-artesanales';
+  const saludo = armarRespuesta(embutidos, 'Hola, Maestro de Lotes', []);
+  assert.match(saludo.texto, /Soy Maestro de Lotes/);
+  assert.doesNotMatch(saludo.texto, /Gallo IA|manejo de aves/);
+  assert.match(armarRespuesta(embutidos, '¿Qué hago?', []).texto, /merma, costo por kilo/);
+  assert.match(armarRespuesta(embutidos, '¿Cómo uso el Formulador de Lotes?', []).texto, /Herramienta.*Formulador de Lotes/);
+  assert.match(armarRespuesta(embutidos, '¿Cómo se calcula el costo por kilo?', []).texto, /divide el costo total del lote/);
+  const ficha = { clases: [{ titulo: 'Chorizo verde estilo Toluca', estado: 'publicada' }] };
+  assert.match(armarRespuesta(embutidos, '¿En qué clase se explica el chorizo verde?', [], ficha).texto, /Clase 1 · Chorizo verde/);
+  assert.match(armarRespuesta(embutidos, '¿Dónde descargo mi manual?', []).texto, /Materiales/);
+  assert.match(armarRespuesta(embutidos, '¿Qué es la avicultura?', []).texto, /abre Mi Gallo IA en el aula de Gallinas/);
+});
+
 test('Gallo usa el número y la ubicación que ya indicó el alumno en el video', () => {
   const alInicio = armarRespuesta(gallinas, 'Que tienen mis pollos', []);
   assert.match(alInicio.texto, /apetito.*respiración/);

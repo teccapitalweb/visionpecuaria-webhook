@@ -1,6 +1,9 @@
 const { orientacionBase } = require('./gallo-orientacion');
 const { consultarBiblioteca } = require('./gallo-biblioteca');
 
+const EMBUTIDOS = 'embutidos-artesanales';
+const MAESTRO_LOTES = 'Maestro de Lotes';
+
 const CURSOS = {
   'gallinas-de-postura': {
     nombre: 'Manejo Profesional de Gallinas de Postura',
@@ -13,7 +16,7 @@ const CURSOS = {
       ['Costos y comercialización', /costeo|costos?|costar|rentabili|comerciali|punto de equilibrio|corrida|venta|inversion/, 'La corrida financiera ayuda a distinguir ingresos, costos y punto de equilibrio. Para estimar el costo por huevo, toma el costo total del periodo y divídelo entre los huevos vendibles de ese mismo periodo.']
     ]
   },
-  'embutidos-artesanales': {
+  [EMBUTIDOS]: {
     nombre: 'Embutidos Artesanales y Chorizos',
     menciones: /\b(embutidos?|chorizos?|longanizas?|carne enchilada|toluca)\b/,
     unidades: [
@@ -157,14 +160,29 @@ function armarRespuesta(cursoActual, mensaje, historial, ficha) {
   const anteriores = historialUsuario(historial);
   const slug = cursoDePregunta(cursoActual, texto, anteriores);
   const curso = CURSOS[slug];
-  const orientacion = orientacionBase(texto, slug, anteriores);
+  const esMaestro = cursoActual === EMBUTIDOS;
+  if (esMaestro && /^(?:(?:hola|buenos dias|buenas tardes|buenas noches|buenas|que tal|hey)(?: (?:maestro de lotes|(?:mi )?gallo(?: ia)?))?|quien eres|como te llamas)$/.test(texto)) {
+    return { texto: `¡Hola! Soy ${MAESTRO_LOTES}. Puedo ayudarte con el Formulador de Lotes, el costeo, el rendimiento y las clases de Embutidos Artesanales. ¿Qué quieres revisar?`, reformular: false };
+  }
+  const orientacion = orientacionBase(texto, slug, anteriores, { avicultura: !esMaestro });
   if (orientacion) return orientacion;
   const pideContenidoAula = /\b(?:que dicen de|que se estudia|que incluye el curso|en que (?:clase|modulo|video) (?!de\b)|temario|donde veo (?:mis|las) clases|descarg\w*|[cs]ertif\w*|entra\w* al aula|stripe|ya pague)\b/.test(texto);
-  if (!pideContenidoAula) {
+  const consultaClases = buscarClases(texto);
+  if (esMaestro && !pideContenidoAula && !consultaClases && /\b(?:formulador de lotes|merma|rendimiento|costo por kilo|precio por kilo)\b/.test(texto)) {
+    return { texto: 'En tu aula, abre Herramienta para usar el Formulador de Lotes. Elige el producto y ajusta los kilos del lote, los costos y la merma esperada. El rendimiento estima cuántos kilos vendibles obtienes. El costo por kilo divide el costo total del lote entre esos kilos.', reformular: false };
+  }
+  if (!esMaestro && !pideContenidoAula) {
     const consulta = consultarBiblioteca(texto, anteriores);
     if (consulta) return consulta;
   }
   let tema = intencion(texto);
+  if (esMaestro && tema === 'veterinaria') {
+    return { texto: 'Para cantidades de ingredientes y parámetros de inocuidad, consulta la receta y los procedimientos validados del curso de Embutidos. Si tu duda es sobre la salud de aves, abre Mi Gallo IA en el aula de Gallinas de Postura.', reformular: false };
+  }
+  if (esMaestro && !tema && !consultaClases && !pideContenidoAula &&
+      /\b(?:avicultura|pollit\w*|pollos?|polluel\w*|gallinas?|aves?|parvada|ponedoras?)\b/.test(texto)) {
+    return { texto: 'Maestro de Lotes te ayuda con Embutidos Artesanales. Si quieres revisar manejo de aves, abre Mi Gallo IA en el aula de Gallinas de Postura.', reformular: false };
+  }
   let unidad = unidadMencionada(texto, curso);
   const seguimiento = /^(y |entonces |tambien |donde\b|como\b|cuanto\b|en que\b|que hago\b)/.test(texto) && texto.split(' ').length <= 12;
 
@@ -179,7 +197,7 @@ function armarRespuesta(cursoActual, mensaje, historial, ficha) {
     }
   }
 
-  const consulta = (!tema || ['temario', 'clases', 'regalo'].includes(tema)) ? buscarClases(texto) : null;
+  const consulta = (!tema || ['temario', 'clases', 'regalo'].includes(tema)) ? consultaClases : null;
   if (consulta) return { texto: fichaDeClases(curso, ficha, consulta, texto, anteriores), reformular: false };
 
   if (tema === 'temario') {
@@ -209,16 +227,19 @@ function armarRespuesta(cursoActual, mensaje, historial, ficha) {
   if (/^(muchas )?gracias( .*)?$/.test(texto)) {
     return { texto: '¡De nada! Si quieres, seguimos con otra clase o con una duda sobre el aula.', reformular: false };
   }
-  if (/\b(?:pollit\w*|pollos?|polluel\w*|gallinas?|aves?|parvada|ponedoras?)\b/.test(texto) && !pideContenidoAula) {
+  if (!esMaestro && /\b(?:pollit\w*|pollos?|polluel\w*|gallinas?|aves?|parvada|ponedoras?)\b/.test(texto) && !pideContenidoAula) {
     return { texto: 'Cuéntame qué estás observando en tus aves. Para ubicar tu consulta, dime la edad aproximada y si se trata de alimentación, alojamiento, postura o algún cambio de salud. ¿Qué pasó y desde cuándo?', reformular: false };
   }
   if (cursoMencionado(texto)) {
     return { texto: `Puedo orientarte sobre ${curso.nombre}. ¿Buscas su temario, una clase específica o ayuda para entrar a sus materiales?`, reformular: false };
   }
+  if (esMaestro) {
+    return { texto: 'Cuéntame qué quieres revisar de tu lote o de Embutidos Artesanales. Te puedo orientar sobre el Formulador de Lotes, merma, costo por kilo y dónde encontrar tus clases o materiales.', reformular: false };
+  }
   return { texto: 'Cuéntame un poco más para poder ubicar tu duda. Puedo ayudarte a encontrar una clase, ver o descargar un material, pedir tu certificado o resolver dudas de acceso y pago. ¿Qué estabas intentando hacer?', reformular: false };
 }
 
-async function reformularConGemini(texto) {
+async function reformularConGemini(texto, cursoSlug) {
   const apiKey = process.env.GEMINI_API_KEY;
   const modelo = process.env.GALLO_GEMINI_MODEL || '';
   if (!apiKey || !/^gemini-[a-z0-9.-]+$/.test(modelo)) return null;
@@ -228,7 +249,7 @@ async function reformularConGemini(texto) {
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
       signal: AbortSignal.timeout(4500),
       body: JSON.stringify({
-        systemInstruction: { parts: [{ text: 'Eres Mi Gallo IA en el aula de Visión Pecuaria. Redacta en español mexicano, en texto plano y con claridad. Reformula únicamente la información que se te da. Conserva el curso y los hechos. No agregues instrucciones médicas o alimentarias, precios, fechas, datos personales ni enlaces.' }] },
+        systemInstruction: { parts: [{ text: 'Eres ' + (cursoSlug === EMBUTIDOS ? MAESTRO_LOTES : 'Mi Gallo IA') + ' en el aula de Visión Pecuaria. Redacta en español mexicano, en texto plano y con claridad. Reformula únicamente la información que se te da. Conserva el curso y los hechos. No agregues instrucciones médicas o alimentarias, precios, fechas, datos personales ni enlaces.' }] },
         // Sólo se comparten fichas aprobadas, sin mensaje del alumno, historial ni identidad.
         contents: [{ parts: [{ text: texto }] }],
         generationConfig: { maxOutputTokens: 220, temperature: 0.15 }
@@ -240,6 +261,7 @@ async function reformularConGemini(texto) {
     if (candidato?.finishReason !== 'STOP') return null;
     const salida = candidato.content?.parts?.filter(parte => !parte.thought).map(parte => parte.text || '').join('').trim();
     if (!salida || salida.length > 1000 || /https?:|www\.|\bmxn\b|[$@]|\b(dosis|antibiotico|diagnostic)\w*/i.test(salida)) return null;
+    if (cursoSlug === EMBUTIDOS && /\bgallo ia\b/.test(normalizar(salida))) return null;
     const originales = new Set(texto.match(/\d+/g) || []);
     return (salida.match(/\d+/g) || []).every(numero => originales.has(numero)) ? salida : null;
   } catch {
@@ -303,7 +325,7 @@ function registrarGalloIA(app, { tokenRequerido, accesoA, leerCurso, normalizarC
         }
       }
       const guia = armarRespuesta(cursoSlug, mensaje, historial, ficha);
-      const ia = guia.reformular ? await reformularConGemini(guia.texto) : null;
+      const ia = guia.reformular ? await reformularConGemini(guia.texto, cursoSlug) : null;
       return res.json({ respuesta: ia || guia.texto, modo: ia ? 'ia' : 'guia', ...(guia.fuentes ? { fuentes: guia.fuentes } : {}) });
     } catch (e) {
       log.error('Mi Gallo IA: no se pudo preparar una respuesta.', e.code || e.name);
