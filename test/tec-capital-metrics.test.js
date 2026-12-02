@@ -88,7 +88,7 @@ test('la ficha incluye contactos del curso, precios y certificados sin transferi
   const hoy = '2026-12-01T06:30:00.000Z';
   const antiguo = '2026-05-01T06:30:00.000Z';
   const alumno = { nombre: 'Persona', email: 'alumno@example.com', whatsapp: '+52 5555555555' };
-  const checkoutRef = 'secret-checkout-ref';
+  const checkoutRef = 'a'.repeat(64);
   const directo = coleccionEventos(db, null, embutidos);
   const promocion = coleccionEventos(db, gallinas, embutidos);
   const sinAtribucion = coleccionEventos(db, 'sin_atribucion', embutidos);
@@ -128,6 +128,68 @@ test('la ficha incluye contactos del curso, precios y certificados sin transferi
     prices: { currency: 'MXN', regularCents: 105000, launchCents: 55000, currentCents: 55000 },
     origins: [{ name: 'Directo', visits: 1 }, { name: 'Gallinas de Postura', offerOpens: 1, plays: 1 }],
     video: { plays: 1, seconds: 175, manual: 1 },
-    checkout: { created: 1, opened: 1, confirmed: 1 }
+    checkout: { created: 1, opened: 1, confirmed: 1 },
+    funnel: {
+      unit: 'checkouts', stages: { created: 1, opened: 1, confirmed: 0 }, truncated: false, confirmedWithoutOpen: 0,
+      breakdown: {
+        devices: [{ key: 'unknown', created: 1, opened: 1, confirmed: 0 }],
+        origins: [{ key: gallinas, created: 1, opened: 1, confirmed: 0 }]
+      }
+    }
   });
+});
+
+test('el embudo deduplica cada checkout y conserva solo las etapas en orden de la misma sesión', async () => {
+  const db = new FakeDB();
+  const slug = 'embutidos-artesanales';
+  const promoSlug = 'gallinas-de-postura';
+  const directo = coleccionEventos(db, null, slug);
+  const promocion = coleccionEventos(db, promoSlug, slug);
+  const otroCurso = coleccionEventos(db, null, promoSlug);
+  const escribir = (coleccion, id, tipo, fechaEn, ref, dispositivo) => coleccion.doc(id).set({
+    tipo, fechaEn: `2026-12-01T${fechaEn}Z`, checkoutRef: ref ? ref.repeat(64) : null, dispositivo
+  });
+  await Promise.all([
+    escribir(directo, 'creado', 'checkout_creado', '06:00:00.000', 'a', 'telefono'),
+    escribir(directo, 'reintento', 'checkout_creado', '06:00:01.000', 'a', 'computadora'),
+    escribir(directo, 'montado', 'checkout_montado', '06:01:00.000', 'a'),
+    escribir(directo, 'montado-duplicado', 'checkout_montado', '06:01:03.000', 'a'),
+    escribir(directo, 'pagado', 'compra_pagada', '06:02:00.000', 'a'),
+    escribir(directo, 'pagado-reintento', 'compra_pagada', '06:02:03.000', 'a'),
+    escribir(promocion, 'creado', 'checkout_creado', '06:00:00.000', 'b', 'tableta'),
+    escribir(promocion, 'pagado', 'compra_pagada', '06:01:00.000', 'b'),
+    escribir(promocion, 'montado-tarde', 'checkout_montado', '06:02:00.000', 'b'),
+    escribir(promocion, 'creado-sin-montar', 'checkout_creado', '06:00:00.000', 'c', 'tableta'),
+    escribir(promocion, 'apertura-previa', 'checkout_montado', '05:58:00.000', 'c'),
+    escribir(otroCurso, 'montado-otro-curso', 'checkout_montado', '06:01:00.000', 'c'),
+    escribir(otroCurso, 'pagado-otro-curso', 'compra_pagada', '06:02:00.000', 'c'),
+    escribir(directo, 'creado-anoche', 'checkout_creado', '05:59:59.999', 'd'),
+    escribir(directo, 'montado-hoy', 'checkout_montado', '06:01:00.000', 'd'),
+    escribir(directo, 'pagado-hoy', 'compra_pagada', '06:02:00.000', 'd'),
+    escribir(directo, 'cobro-historico', 'compra_pagada', '06:03:00.000')
+  ]);
+
+  const { funnel, checkout } = await detalleTecCapital(db, slug, 1, new Date('2026-12-01T10:00:00.000Z'));
+  assert.deepEqual(funnel, {
+    unit: 'checkouts', stages: { created: 3, opened: 2, confirmed: 1 }, truncated: false, confirmedWithoutOpen: 1,
+    breakdown: {
+      devices: [{ key: 'tablet', created: 2, opened: 1, confirmed: 0 }, { key: 'phone', created: 1, opened: 1, confirmed: 1 }],
+      origins: [{ key: promoSlug, created: 2, opened: 1, confirmed: 0 }, { key: 'direct', created: 1, opened: 1, confirmed: 1 }]
+    }
+  });
+  assert.deepEqual(checkout, { created: 3, opened: 3, confirmed: 4 });
+});
+
+test('el embudo indica si la consulta descartó días parciales', async () => {
+  const db = new FakeDB();
+  const slug = 'embutidos-artesanales';
+  const eventos = coleccionEventos(db, null, slug);
+  const base = { fechaEn: '2026-11-30T19:00:00.000Z', tipo: 'pagina_visitada' };
+  await Promise.all(Array.from({ length: 5001 }, (_, i) => eventos.doc(String(i)).set(base)));
+  const intento = { fechaEn: '2026-12-01T08:00:00.000Z', tipo: 'checkout_creado', checkoutRef: 'e'.repeat(64) };
+  await eventos.doc('actual').set(intento);
+  const { funnel, truncated } = await detalleTecCapital(db, slug, 2, new Date('2026-12-01T10:00:00.000Z'));
+  assert.equal(truncated, true);
+  assert.equal(funnel.truncated, true);
+  assert.deepEqual(funnel.stages, { created: 1, opened: 0, confirmed: 0 });
 });

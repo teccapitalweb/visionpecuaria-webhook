@@ -23,6 +23,7 @@ const CAMPOS_PRECIOS = ['moneda', 'precioNormalCentavos', 'precioLanzamientoCent
 const ESTADOS_CHECKOUT = new Map([
   ['checkout_creado', 'created'], ['checkout_montado', 'opened'], ['compra_pagada', 'confirmed']
 ]);
+const REFERENCIA_CHECKOUT = /^[a-f0-9]{64}$/;
 
 async function consultar(coleccion, campoFecha, campos, inicio, fin) {
   const { docs } = await coleccion.where(campoFecha, '>=', inicio).where(campoFecha, '<=', fin)
@@ -147,6 +148,36 @@ async function leerRegistrosCurso(db, slug, rango, nombreColeccion, campoSlug, c
   };
 }
 
+function resumirEmbudo(recorridos, truncated) {
+  const stages = { created: 0, opened: 0, confirmed: 0 };
+  const devices = new Map();
+  const origins = new Map();
+  let confirmedWithoutOpen = 0;
+
+  for (const { created, opened, confirmed } of recorridos.values()) {
+    if (!created) continue;
+    const apertura = opened.filter(fecha => fecha >= created.fecha).sort()[0];
+    const pago = Boolean(apertura && confirmed.some(fecha => fecha >= apertura));
+    if (!pago && confirmed.some(fecha => fecha >= created.fecha)) confirmedWithoutOpen++;
+
+    stages.created++;
+    stages.opened += Number(Boolean(apertura));
+    stages.confirmed += Number(pago);
+
+    for (const [grupo, key] of [[devices, created.dispositivo], [origins, created.origen]]) {
+      if (!grupo.has(key)) grupo.set(key, { key, created: 0, opened: 0, confirmed: 0 });
+      const cifras = grupo.get(key);
+      cifras.created++;
+      cifras.opened += Number(Boolean(apertura));
+      cifras.confirmed += Number(pago);
+    }
+  }
+
+  const ordenar = grupo => [...grupo.values()].sort((a, b) => b.created - a.created || a.key.localeCompare(b.key));
+  return { unit: 'checkouts', stages, truncated, confirmedWithoutOpen,
+    breakdown: { devices: ordenar(devices), origins: ordenar(origins) } };
+}
+
 async function actividadCursoTecCapital(db, slug, rango) {
   const atribuciones = [null, ...OFERTAS_PROMOCIONALES.filter(oferta => oferta.destinoSlug === slug).map(oferta => oferta.origenSlug), 'sin_atribucion'];
   const eventos = await Promise.all(atribuciones.map(origen => consultar(
@@ -154,6 +185,7 @@ async function actividadCursoTecCapital(db, slug, rango) {
   )));
   const video = {};
   const embudo = { created: new Set(), opened: new Set(), confirmed: new Set() };
+  const recorridos = new Map();
   const origins = [];
   const corte = eventos.map(({ corte }) => corte).sort().at(-1);
 
@@ -161,13 +193,22 @@ async function actividadCursoTecCapital(db, slug, rango) {
     const origen = atribuciones[index];
     const totales = {};
     for (const doc of docs) {
-      const { tipo, fechaEn, modo, duracionSeg, checkoutRef } = doc.data();
+      const { tipo, fechaEn, modo, duracionSeg, checkoutRef, dispositivo } = doc.data();
       const fecha = fechaISO(fechaEn);
       if (!fechaEnRango(fecha, rango) || fechaLocal(new Date(fecha)) <= corte) continue;
       const metrica = METRICAS_EVENTOS.get(tipo);
       if (metrica) totales[metrica] = (totales[metrica] || 0) + 1;
       const etapa = ESTADOS_CHECKOUT.get(tipo);
       if (etapa) embudo[etapa].add(checkoutRef || doc.id);
+      if (etapa && typeof checkoutRef === 'string' && REFERENCIA_CHECKOUT.test(checkoutRef)) {
+        if (!recorridos.has(checkoutRef)) recorridos.set(checkoutRef, { created: null, opened: [], confirmed: [] });
+        const recorrido = recorridos.get(checkoutRef);
+        if (etapa !== 'created') {
+          recorrido[etapa].push(fecha);
+        } else if (!recorrido.created || fecha < recorrido.created.fecha) {
+          recorrido.created = { fecha, dispositivo: DISPOSITIVOS[normalizarDispositivo(dispositivo)], origen: origen || 'direct' };
+        }
+      }
       if (tipo === 'video_reproducido') {
         video.plays = (video.plays || 0) + 1;
         if (modo === 'manual') video.manual = (video.manual || 0) + 1;
@@ -187,6 +228,7 @@ async function actividadCursoTecCapital(db, slug, rango) {
     origins,
     ...(Object.keys(video).length ? { video } : {}),
     ...(Object.keys(checkout).length ? { checkout } : {}),
+    funnel: resumirEmbudo(recorridos, Boolean(corte)),
     truncated: Boolean(corte)
   };
 }
