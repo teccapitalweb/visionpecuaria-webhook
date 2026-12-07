@@ -5,6 +5,7 @@ const { ipCliente, metadataMetaCheckout, reportarCompraMeta } = require('./meta-
 const { nuevaClaveEntrada } = require('./entrada-checkout');
 const { apartarRegalo, prepararRegaloCheckout, regaloParaPago, aplicarRegalo } = require('./regalos');
 const { registrarMetricasTecCapital } = require('./tec-capital-metrics');
+const { registrarPreciosTecCapital } = require('./tec-capital-prices');
 const { obtenerOfertaPromocional, precioVigenteCentavos, OFERTAS_PROMOCIONALES } = require('./promociones-cursos');
 const {
   guardarEventoPromo, registrarCheckoutActividad, registrarCompraPagada,
@@ -77,6 +78,7 @@ app.use((req, res, next) => {
 app.use('/stripe-webhook', express.raw({ type: 'application/json' }));
 // 3 MB: /admin/cursos/material-archivo recibe archivos en base64 (límite propio de 2 MB)
 app.use(express.json({ limit: '3mb' }));
+registrarPreciosTecCapital(app, db, process.env.TEC_CAPITAL_COURSE_PRICES_TOKEN_HASH);
 
 // ─── Helper: buscar miembro por email ────────────────────────────────────────
 async function buscarMiembroPorEmail(email) {
