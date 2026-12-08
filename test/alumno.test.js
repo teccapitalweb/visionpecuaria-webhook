@@ -317,6 +317,24 @@ test('webhook: pago confirmado otorga acceso; reenvío del evento no duplica', a
   assert.equal(db._get('cursosVenta/embutidos-artesanales').cupoLanzamientoTomados, 1);
 });
 
+test('webhook: los pagos de Agronomía se reconocen sin acreditar derechos en Visión Pecuaria', async () => {
+  const base = {
+    id: 'cs_agrotec', mode: 'payment', payment_status: 'paid', amount_total: 55000,
+    currency: 'mxn', customer_email: 'alumno-agronomia@example.org',
+    metadata: { origen: 'agrotec-agronomia', uid: 'u-agronomia' }
+  };
+  const antes = structuredClone([...db.data]);
+
+  assert.equal(await webhook({ id: 'evt_agrotec', type: 'checkout.session.completed', data: { object: base } }), 200);
+  const conCurso = { ...base, metadata: { ...base.metadata, tipo: 'curso', slug: 'gallinas-de-postura' } };
+  for (const resultado of ['succeeded', 'failed']) {
+    const type = 'checkout.session.async_payment_' + resultado;
+    assert.equal(await webhook({ id: 'evt_agrotec_' + resultado, type, data: { object: conCurso } }), 200);
+  }
+
+  assert.deepEqual([...db.data], antes);
+});
+
 test('webhook: pago pendiente (OXXO) no da acceso hasta async_payment_succeeded', async () => {
   const s = { id: 'cs_oxxo', payment_status: 'unpaid', customer_email: 'oxxo2@gmail.com', metadata: { tipo: 'curso', slug: 'gallinas-de-postura', uid: 'u-oxxo2', nombre: 'Oxxo' } };
   await webhook({ id: 'evt_2', type: 'checkout.session.completed', data: { object: s } });
