@@ -954,6 +954,12 @@ app.post('/stripe-webhook', async (req, res) => {
     return res.status(400).send(`Webhook Error: ${err.message}`);
   }
 
+  const checkout = event.data?.object;
+  if (event.type.startsWith('checkout.session.') &&
+      checkout?.mode === 'payment' && checkout.metadata?.origen === 'agrotec-agronomia') {
+    return res.status(200).json({ received: true });
+  }
+
   console.log('📩 Evento Stripe:', event.type);
 
   try {
