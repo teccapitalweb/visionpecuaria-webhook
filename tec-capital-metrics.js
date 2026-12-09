@@ -181,7 +181,7 @@ function resumirEmbudo(recorridos, truncated) {
 async function actividadCursoTecCapital(db, slug, rango) {
   const atribuciones = [null, ...OFERTAS_PROMOCIONALES.filter(oferta => oferta.destinoSlug === slug).map(oferta => oferta.origenSlug), 'sin_atribucion'];
   const eventos = await Promise.all(atribuciones.map(origen => consultar(
-    coleccionEventos(db, origen, slug), 'fechaEn', [...CAMPOS_EVENTOS, 'modo', 'duracionSeg', 'checkoutRef'], rango.inicioISO, rango.fin
+    coleccionEventos(db, origen, slug), 'fechaEn', [...CAMPOS_EVENTOS, 'modo', 'duracionSeg', 'checkoutRef', 'mideCompleto', 'completo'], rango.inicioISO, rango.fin
   )));
   const video = {};
   const embudo = { created: new Set(), opened: new Set(), confirmed: new Set() };
@@ -193,7 +193,7 @@ async function actividadCursoTecCapital(db, slug, rango) {
     const origen = atribuciones[index];
     const totales = {};
     for (const doc of docs) {
-      const { tipo, fechaEn, modo, duracionSeg, checkoutRef, dispositivo } = doc.data();
+      const { tipo, fechaEn, modo, duracionSeg, checkoutRef, dispositivo, mideCompleto, completo } = doc.data();
       const fecha = fechaISO(fechaEn);
       if (!fechaEnRango(fecha, rango) || fechaLocal(new Date(fecha)) <= corte) continue;
       const metrica = METRICAS_EVENTOS.get(tipo);
@@ -211,11 +211,13 @@ async function actividadCursoTecCapital(db, slug, rango) {
       }
       if (tipo === 'video_reproducido') {
         video.plays = (video.plays || 0) + 1;
+        if (mideCompleto === true) video.completed ??= 0;
         if (modo === 'manual') video.manual = (video.manual || 0) + 1;
         if (modo === 'automatico') video.automatic = (video.automatic || 0) + 1;
       }
       if (tipo === 'video_tiempo' && Number.isSafeInteger(duracionSeg) && duracionSeg >= 0) {
         video.seconds = (video.seconds || 0) + duracionSeg;
+        if (completo === true) video.completed = (video.completed ?? 0) + 1;
       }
     }
     if (Object.keys(totales).length) {

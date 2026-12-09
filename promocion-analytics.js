@@ -43,14 +43,15 @@ function referenciaEvento(db, { origenSlug, destinoSlug, tipo, eventoId, uid, cl
 }
 
 function datosEvento(evento, ahora) {
-  const { origenSlug, destinoSlug, tipo, uid, email, nombre, anonimo, modo, dispositivo, identidad, checkoutRef } = evento;
+  const { origenSlug, destinoSlug, tipo, uid, email, nombre, anonimo, modo, dispositivo, identidad, checkoutRef, mideCompleto } = evento;
   return {
     origenSlug, destinoSlug, tipo, uid, email: email || null, nombre: nombre || '',
     anonimo: anonimo === true, fechaEn: ahora.toISOString(),
     dispositivo: normalizarDispositivo(dispositivo),
     identidad: identidad || (anonimo ? 'visita_anonima' : 'cuenta_verificada'),
     ...(checkoutRef ? { checkoutRef } : {}),
-    ...(modo ? { modo } : {})
+    ...(modo ? { modo } : {}),
+    ...(tipo === 'video_reproducido' && mideCompleto === true ? { mideCompleto: true } : {})
   };
 }
 
@@ -185,7 +186,7 @@ function validarVigencia(entrada, ahora) {
   return transcurrido;
 }
 
-async function guardarDuracion(db, evento, tipoInicio, duracionSeg, ahora) {
+async function guardarDuracion(db, evento, tipoInicio, duracionSeg, ahora, completo) {
   const inicioRef = referenciaEvento(db, { ...evento, tipo: tipoInicio });
   const finRef = referenciaEvento(db, evento);
   await db.runTransaction(async tx => {
@@ -196,11 +197,15 @@ async function guardarDuracion(db, evento, tipoInicio, duracionSeg, ahora) {
     const duracion = Math.min(duracionSeg, transcurrido + 5);
     const fin = await tx.get(finRef);
     const datosFin = fin.data();
-    if (duracion > (datosFin?.duracionSeg || 0)) {
+    const anterior = datosFin?.duracionSeg || 0;
+    const esFinalizacion = evento.tipo === 'video_tiempo' && completo === true && datosInicio.mideCompleto === true;
+    const yaCompleto = datosFin?.completo === true;
+    if (duracion > anterior || (esFinalizacion && !yaCompleto)) {
       tx.set(finRef, {
         ...datosEvento({ ...datosInicio, tipo: evento.tipo }, ahora),
         fechaEn: datosInicio.fechaEn,
-        duracionSeg: duracion
+        duracionSeg: Math.max(anterior, duracion),
+        ...(yaCompleto || esFinalizacion ? { completo: true } : {})
       });
     }
   });
@@ -358,7 +363,7 @@ function registrarMetricasPromocion(app, { db, tokenRequerido, adminRequerido, a
   app.post('/publico/cursos/actividad', async (req, res) => {
     res.setHeader('Cache-Control', 'private, no-store');
     try {
-      const { destinoSlug, origenSlug = null, tipo, duracionSeg, modo, dispositivo } = req.body || {};
+      const { destinoSlug, origenSlug = null, tipo, duracionSeg, modo, dispositivo, mideCompleto, completo } = req.body || {};
       const visitaId = normalizarVisitaId(req.body?.visitaId);
       const esCheckout = tipo === 'checkout_montado' || tipo === 'checkout_tiempo';
       const eventoId = req.body?.eventoId || (esCheckout ? req.body?.sessionId : null);
@@ -380,11 +385,11 @@ function registrarMetricasPromocion(app, { db, tokenRequerido, adminRequerido, a
       const evento = {
         ...identidadActividad(usuario, visitaId), origenSlug, destinoSlug, tipo,
         eventoId: esCheckout ? eventoId : eventoId.toLowerCase(),
-        claveRegistro: 'visita:' + visitaId, dispositivo,
+        claveRegistro: 'visita:' + visitaId, dispositivo, mideCompleto,
         ...(tipo === 'video_reproducido' && ['automatico', 'manual'].includes(modo) ? { modo } : {})
       };
       if (tipoInicio) {
-        await guardarDuracion(db, evento, tipoInicio, duracionSeg, ahora);
+        await guardarDuracion(db, evento, tipoInicio, duracionSeg, ahora, completo);
       } else {
         if (esCheckout) {
           const anterior = await referenciaEvento(db, { ...evento, tipo: 'checkout_creado' }).get();
