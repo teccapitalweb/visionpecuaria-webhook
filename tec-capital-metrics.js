@@ -298,6 +298,35 @@ async function detalleTecCapital(db, slug, days, ahora = new Date()) {
   };
 }
 
+async function bandejaTecCapital(db, slug, days) {
+  const rango = rangoTecCapital(days, new Date());
+  const [pedidos, solicitudes, envios] = await Promise.all([
+    leerRegistrosCurso(db, slug, rango, 'comprasCurso', 'slug', ['confirmadoEn', 'fechaCompra'], ['estado', 'nombre', 'email', 'montoPagadoCentavos']),
+    leerRegistrosCurso(db, slug, rango, 'solicitudesCertificado', 'slug', ['fechaSolicitud'], ['nombreCompleto', 'email', 'folio', 'estado']),
+    leerRegistrosCurso(db, slug, rango, 'comprasCurso', 'slug', ['fechaEnvioCertificado'], ['email', 'certificadoEnviado'], true)
+  ]);
+  const idSeguro = (tipo, id) => createHash('sha256').update(tipo + ':' + id).digest('hex');
+  const entrega = new Map();
+  for (const { date, datos } of envios.records) {
+    const email = texto(datos.email, 254).toLowerCase();
+    if (email && datos.certificadoEnviado === true && date > (entrega.get(email) || '')) entrega.set(email, date);
+  }
+  return {
+    source: 'vision', slug, truncated: pedidos.truncated || solicitudes.truncated || envios.truncated,
+    purchases: pedidos.records.filter(({ datos }) => datos.estado === 'confirmado' && datos.montoPagadoCentavos !== 0)
+      .map(({ id, date, datos }) => ({
+        id: idSeguro('compra', id), date, name: texto(datos.nombre, 160), email: texto(datos.email, 254)
+      })),
+    requests: solicitudes.records.map(({ id, date, datos }) => {
+      const email = texto(datos.email, 254);
+      const deliveredAt = entrega.get(email.toLowerCase());
+      return { id: idSeguro('solicitud', id), date, name: texto(datos.nombreCompleto, 160), email,
+        status: deliveredAt >= date ? 'enviado' : texto(datos.estado, 48) || 'pendiente', folio: texto(datos.folio, 80),
+        ...(deliveredAt >= date ? { deliveredAt } : {}) };
+    })
+  };
+}
+
 function registrarMetricasTecCapital(app, db, tokenHash, log = console) {
   const hashConfigurado = /^[a-f0-9]{64}$/i.test(tokenHash || '') ? Buffer.from(tokenHash, 'hex') : null;
   const manejar = async (req, res) => {
@@ -317,6 +346,7 @@ function registrarMetricasTecCapital(app, db, tokenHash, log = console) {
     }
 
     try {
+      if (slug && req.query.inbox === '1') return res.json(await bandejaTecCapital(db, slug, Number(dias)));
       return res.json(await (slug ? detalleTecCapital(db, slug, Number(dias)) : resumenTecCapital(db, Number(dias))));
     } catch (error) {
       log.error('No se pudieron consultar las métricas de Tec Capital', error.code || error.name);
