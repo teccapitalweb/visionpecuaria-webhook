@@ -79,6 +79,19 @@ test('requiere el secreto dedicado, limita el intervalo y evita cache público',
   assert.equal(permitido.status, 200);
   assert.equal(permitido.headers['Cache-Control'], 'private, no-store');
   assert.ok(consultas > 0);
+  const now = new Date(Date.now() - 1000).toISOString();
+  const slug = 'embutidos-artesanales';
+  await collection('comprasCurso').doc('privado-stripe').set({ slug, estado:'confirmado', confirmadoEn:now,
+    nombre:'Persona pagada', email:'alumno@example.test', montoPagadoCentavos:55000 });
+  await collection('certificados').doc('privado-emitido').set({ cursoSlug:slug, fechaEmision:now, nombre:'Certificado sin solicitud' });
+  await collection('solicitudesCertificado').doc('privado-solicitud').set({ slug, fechaSolicitud:now,
+    nombreCompleto:'Persona solicitante', estado:'pendiente' });
+  const inbox = await consultar(hash,auth,{ days:'2', inbox:'1' },slug);
+  assert.equal(inbox.status,200);
+  assert.equal(inbox.data.purchases[0].name,'Persona pagada');
+  assert.equal(inbox.data.requests[0].name,'Persona solicitante');
+  assert.match(inbox.data.requests[0].id,/^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(inbox.data),/privado|55000|Certificado sin solicitud/);
 });
 
 test('la ficha incluye contactos del curso, precios y certificados sin transferir identificadores', async () => {
