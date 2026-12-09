@@ -7,6 +7,7 @@ const crypto = require('crypto');
 const { FakeDB, fakeAuth, fakeStripe, fakeAdmin } = require('./fakes');
 const { nuevaClaveEntrada, uidDePago } = require('../entrada-checkout');
 const { apartarRegalo, metadataRegaloCheckout } = require('../regalos');
+const { detalleTecCapital } = require('../tec-capital-metrics');
 
 const PORT = 38000 + Math.floor(Math.random() * 1000);
 const BASE = `http://127.0.0.1:${PORT}`;
@@ -483,6 +484,19 @@ test('actividad pública enlaza Stripe a la visita, anonimiza y deduplica tiempo
   assert.equal(eventos.find(ev => ev.tipo === 'video_reproducido').modo, 'automatico');
   assert.doesNotMatch(JSON.stringify(respuesta.data), /falso@example\.org/);
   assert.ok(!JSON.stringify(respuesta.data).includes(visitaId));
+
+  await enviar('video_tiempo', videoId, { duracionSeg: 3, completo: true });
+  assert.equal((await detalleTecCapital(db, slug, 1)).video.completed, undefined);
+  const medidoId = crypto.randomUUID();
+  assert.equal((await enviar('video_reproducido', medidoId, { mideCompleto: true })).status, 204);
+  assert.equal((await detalleTecCapital(db, slug, 1)).video.completed, 0);
+  assert.equal((await enviar('video_tiempo', medidoId, { duracionSeg: 3 })).status, 204);
+  assert.equal((await enviar('video_tiempo', medidoId, { duracionSeg: 3, completo: true })).status, 204);
+  assert.equal((await enviar('video_tiempo', medidoId, { duracionSeg: 3, completo: true })).status, 204);
+  assert.equal((await enviar('video_tiempo', medidoId, { duracionSeg: 4 })).status, 204);
+  const video = (await detalleTecCapital(db, slug, 1)).video;
+  assert.equal(video.completed, 1);
+  assert.ok(video.seconds >= 7);
 });
 
 test('la atribución inversa sin solicitar descuento conserva el precio vigente, con compras privadas', async () => {
