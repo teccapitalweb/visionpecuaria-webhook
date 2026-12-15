@@ -115,10 +115,11 @@ function fakeAuth(users = {}) {
 }
 
 function fakeStripe(sessions = {}) {
-  const checkoutCreados = [], clientesCreados = [];
+  const checkoutCreados = [], clientesCreados = [], checkoutExpirados = [];
+  const canjesPorClave = new Map();
   return {
     checkoutCreados,
-    clientesCreados,
+    clientesCreados, checkoutExpirados,
     customers: {
       async create(datos) {
         clientesCreados.push(datos);
@@ -127,12 +128,41 @@ function fakeStripe(sessions = {}) {
     },
     checkout: { sessions: {
       async retrieve(id) {
-        if (!sessions[id]) { const e = new Error('No such session'); e.type = 'StripeInvalidRequestError'; throw e; }
-        return sessions[id];
+        if (!sessions[id]) throw Object.assign(new Error('No such session'), {
+          type: 'StripeInvalidRequestError', code: 'resource_missing'
+        });
+        return clone(sessions[id]);
       },
-      async create(datos) {
+      async expire(id) {
+        const sesion = sessions[id];
+        if (sesion?.status !== 'open') throw new Error('La sesión no se puede expirar.');
+        sesion.status = 'expired';
+        if (sesion.payment_intent) sesion.payment_intent.status = 'canceled';
+        checkoutExpirados.push(id);
+        return clone(sesion);
+      },
+      async create(datos, opciones = {}) {
+        const anterior = canjesPorClave.get(opciones.idempotencyKey);
+        if (anterior) {
+          require('node:assert/strict').deepEqual(datos, anterior.datos);
+          return clone(sessions[anterior.id]);
+        }
         checkoutCreados.push(datos);
-        return { id: 'cs_test_new_' + checkoutCreados.length, client_secret: 'secret' };
+        const id = 'cs_test_new_' + checkoutCreados.length;
+        const precio = datos.line_items[0].price_data;
+        const moneda = precio?.currency;
+        const monto = precio?.unit_amount;
+        const sesion = {
+          id, client_secret: 'secret', payment_status: 'unpaid', payment_intent: null, status: 'open',
+          metadata: datos.metadata, return_url: datos.return_url, mode: datos.mode, ui_mode: datos.ui_mode,
+          customer: datos.customer, customer_email: datos.customer_email,
+          currency: moneda, amount_subtotal: monto, amount_total: monto, total_details: { amount_discount: 0 },
+          expires_at: datos.expires_at || Math.floor(Date.now() / 1000) + 24 * 60 * 60,
+          line_items: { data: [{ quantity: 1, price: { product: precio?.product || 'prod_' + id } }] }
+        };
+        if (opciones.idempotencyKey) canjesPorClave.set(opciones.idempotencyKey, { id, datos: clone(datos) });
+        sessions[id] = sesion;
+        return clone(sesion);
       }
     } },
     webhooks: { constructEvent(body) { return JSON.parse(Buffer.isBuffer(body) ? body.toString() : body); } },
