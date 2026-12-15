@@ -3,6 +3,7 @@ const admin = require('firebase-admin');
 const Stripe = require('stripe');
 const { ipCliente, metadataMetaCheckout, reportarCompraMeta } = require('./meta-conversions');
 const { nuevaClaveEntrada } = require('./entrada-checkout');
+const { crearPromocionesSalida } = require('./promocion-salida');
 const { apartarRegalo, prepararRegaloCheckout, regaloParaPago, aplicarRegalo } = require('./regalos');
 const { registrarMetricasTecCapital } = require('./tec-capital-metrics');
 const { registrarPreciosTecCapital } = require('./tec-capital-prices');
@@ -25,6 +26,7 @@ registrarMetricasTecCapital(app, db, process.env.TECCAPITAL_METRICS_TOKEN_HASH);
 
 // ─── Stripe init ─────────────────────────────────────────────────────────────
 const stripe = Stripe(process.env.STRIPE_SECRET_KEY);
+const promocionesSalida = crearPromocionesSalida({ db, stripe });
 const STRIPE_WEBHOOK_SECRET = process.env.STRIPE_WEBHOOK_SECRET;
 
 // Price IDs del club VIP (membresías)
@@ -454,6 +456,47 @@ app.post('/publico/cursos/regalo/apartar', async (req, res) => {
   }
 });
 
+app.post('/crear-checkout-curso/promocion-salida', async (req, res) => {
+  res.setHeader('Cache-Control', 'private, no-store');
+  try {
+    const datos = req.body || {};
+    const cotizacion = await promocionesSalida.cotizar(sanearTexto(datos.slug), datos);
+    res.json(cotizacion || { disponible: false });
+  } catch (err) {
+    console.warn('No se pudo cotizar la promoción de salida:', err.code || err.name);
+    res.status(503).json({ disponible: false });
+  }
+});
+
+async function registrarActividadDeCheckout(req, {
+  slug, sessionId, visitaRaw, origenSlug, atribucionOrigen, oferta, usuarioOferta, dispositivo, uid, email, nombre
+}) {
+  try {
+    const visitaId = normalizarVisitaId(visitaRaw);
+    const origenActividad = oferta ? origenSlug : ((await atribucionValida(db, atribucionOrigen, slug)) ? atribucionOrigen : null);
+    if (visitaId && await atribucionValida(db, origenActividad, slug)) {
+      const cabecera = req.get('authorization') || '';
+      const usuario = usuarioOferta || (cabecera.startsWith('Bearer ')
+        ? await auth.verifyIdToken(cabecera.slice(7).trim()).catch(() => null)
+        : null);
+      await registrarCheckoutActividad(db, {
+        origenSlug: origenActividad, destinoSlug: slug, visitaId, usuario, sessionId, dispositivo
+      });
+    } else if (oferta) {
+      await guardarEventoPromo(db, { origenSlug, destinoSlug: slug, tipo: 'checkout_creado', eventoId: sessionId, uid, email, nombre, dispositivo });
+    }
+  } catch (err) {
+    console.warn('No se pudo registrar el checkout del curso:', err.code || err.name);
+  }
+}
+
+function responderPromocionSalidaNoDisponible(res) {
+  return res.status(409).json({
+    codigo: 'promocion-salida-no-disponible',
+    error: 'La promoción ya no está disponible.'
+  });
+}
+
 app.post('/crear-checkout-curso', async (req, res) => {
   res.setHeader('Cache-Control', 'private, no-store');
   try {
@@ -470,6 +513,25 @@ app.post('/crear-checkout-curso', async (req, res) => {
     const whatsapp = sanearTexto(whatsappRaw).replace(/\D/g, '');
 
     if (!slug) return res.status(400).json({ error: 'Slug del curso requerido' });
+    if (Object.hasOwn(req.body || {}, 'promocionSalida')) {
+      if (origenSlug) return responderPromocionSalidaNoDisponible(res);
+      try {
+        const canje = await promocionesSalida.canjear(slug, req.body.promocionSalida);
+        if (!canje) return responderPromocionSalidaNoDisponible(res);
+        const { metadata, ...pago } = canje;
+        await registrarActividadDeCheckout(req, {
+          slug, sessionId: pago.sessionId, visitaRaw, atribucionOrigen, dispositivo
+        });
+        const regaloVence = Number(metadata.regaloVenceEn) * 1000;
+        const regaloReservado = metadata.regaloSlug && Number.isSafeInteger(regaloVence) && regaloVence > Date.now()
+          ? { cursoRegaloSlug: metadata.regaloSlug, venceEn: new Date(regaloVence).toISOString() }
+          : null;
+        return res.json({ ...pago, ...(regaloReservado ? { regaloReservado } : {}) });
+      } catch (err) {
+        console.warn('No se pudo reabrir el checkout con promoción:', err.code || err.name);
+        return res.status(503).json({ error: 'No se pudo abrir el pago con promoción. Intenta de nuevo.' });
+      }
+    }
     let oferta;
     let usuarioOferta;
     if (origenSlug) {
@@ -569,23 +631,9 @@ app.post('/crear-checkout-curso', async (req, res) => {
         : `${SITIO_URL}/curso-acceso.html?slug=${encodeURIComponent(slug)}&session_id={CHECKOUT_SESSION_ID}`
     });
 
-    try {
-      const visitaId = normalizarVisitaId(visitaRaw);
-      const origenActividad = oferta ? origenSlug : ((await atribucionValida(db, atribucionOrigen, slug)) ? atribucionOrigen : null);
-      if (visitaId && await atribucionValida(db, origenActividad, slug)) {
-        const cabecera = req.get('authorization') || '';
-        const usuario = usuarioOferta || (cabecera.startsWith('Bearer ')
-          ? await auth.verifyIdToken(cabecera.slice(7).trim()).catch(() => null)
-          : null);
-        await registrarCheckoutActividad(db, {
-          origenSlug: origenActividad, destinoSlug: slug, visitaId, usuario, sessionId: session.id, dispositivo
-        });
-      } else if (oferta) {
-        await guardarEventoPromo(db, { origenSlug, destinoSlug: slug, tipo: 'checkout_creado', eventoId: session.id, uid, email, nombre, dispositivo });
-      }
-    } catch (err) {
-      console.warn('No se pudo registrar el checkout del curso:', err.code || err.name);
-    }
+    await registrarActividadDeCheckout(req, {
+      slug, sessionId: session.id, visitaRaw, origenSlug, atribucionOrigen, oferta, usuarioOferta, dispositivo, uid, email, nombre
+    });
     console.log(`✅ Checkout de curso creado: ${slug} para ${email} (${montoCentavos / 100})`);
     res.json({
       clientSecret: session.client_secret,

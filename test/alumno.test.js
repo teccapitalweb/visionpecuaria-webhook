@@ -382,6 +382,37 @@ test('checkout: "ya comprado" no devuelve el sessionId', async () => {
   assert.equal(r.data.sessionId, null);
 });
 
+
+test('checkout de salida usa el monto autorizado en Stripe y conserva el medio de acceso al aula', async t => {
+  const ahora = Date.parse('2026-12-15T18:00:00Z');
+  t.mock.method(Date, 'now', () => ahora);
+  const slug = 'embutidos-artesanales';
+  const comprar = body => api('/crear-checkout-curso', { method: 'POST', body });
+  const cotizar = body => api('/crear-checkout-curso/promocion-salida', { method: 'POST', body });
+  const normal = await comprar({ slug, email: 'oferta@example.test' });
+  assert.equal(normal.status, 200);
+  const promocionSalida = { checkout: normal.data.sessionId, claveEntrada: normal.data.claveEntrada };
+  const oferta = await cotizar({ slug, ...promocionSalida });
+  assert.equal(oferta.status, 200);
+  assert.deepEqual(oferta.data, {
+    disponible: true, anteriorCentavos: 55000, ofertaCentavos: 48000,
+    moneda: 'MXN', venceEn: '2026-12-16T05:29:00.000Z'
+  });
+  const doble = await comprar({ slug, promocionSalida, origenSlug: 'gallinas-de-postura' });
+  assert.equal(doble.status, 409);
+  assert.equal(doble.data.codigo, 'promocion-salida-no-disponible');
+
+  const pago = await comprar({ slug, promocionSalida, montoCentavos: 1, email: 'otro@example.test' });
+  assert.equal(pago.status, 200);
+  assert.equal(pago.data.montoCentavos, 48000);
+  assert.equal(pago.data.moneda, 'MXN');
+  assert.ok(pago.data.clientSecret);
+  assert.ok(pago.data.claveEntrada);
+  assert.notEqual(pago.data.sessionId, normal.data.sessionId);
+  assert.equal(stripeMock.checkoutCreados.at(-1).customer_email, 'oferta@example.test');
+  assert.equal(stripeMock.checkoutCreados.at(-1).line_items[0].price_data.unit_amount, 48000);
+  assert.equal(stripeMock.checkoutCreados.at(-1).allow_promotion_codes, false);
+});
 test('la promoción valida un pago de Gallinas y descuenta 100 MXN al precio vigente de Embutidos', async () => {
   const origenSlug = 'gallinas-de-postura', destinoSlug = 'embutidos-artesanales';
   const cotizacion = `/alumno/promociones/cotizacion?origenSlug=${origenSlug}&destinoSlug=${destinoSlug}`;
